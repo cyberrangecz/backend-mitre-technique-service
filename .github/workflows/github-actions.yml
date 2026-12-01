@@ -71,9 +71,6 @@ jobs:
     needs: [get_current_version, codeQuality]
     env:
       VERSION: ${{ needs.get_current_version.outputs.version }}
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-      digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -106,23 +103,24 @@ jobs:
           push: true
           tags: ghcr.io/${{ github.repository }}/mitre-technique-service:${{ env.TAG }}
 
-  # Manual deploy-to-stage button: waits for a reviewer to approve the stage environment,
-  # then sends this build to tf-crczp-kubernetes. The App credentials are the stage
-  # environment's DEPLOY_APP_CLIENT_ID variable and DEPLOY_APP_PRIVATE_KEY secret.
-  deploy_stage:
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions: {}
-    environment: stage
-    steps:
-      - name: Deploy to stage
-        uses: cyberrangecz/actions-templates/.github/actions/deploy-dispatch@master
-        with:
-          component: mitre
-          tag: ${{ needs.build.outputs.tag }}
-          digest: ${{ needs.build.outputs.digest }}
-          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
-          private-key: ${{ secrets.DEPLOY_APP_PRIVATE_KEY }}
+      # The value that deploys this build with "Deploy to stage" in tf-crczp-kubernetes.
+      # A plain vX.Y.Z deploys by its tag; any other tag is pushed again by later builds at
+      # the same version, so it is pinned to this build's digest.
+      - name: Write the run summary
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          if [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then value="$TAG"; else value="${TAG}@${DIGEST}"; fi
+          {
+            echo "### Image"
+            echo
+            echo "- Image: \`ghcr.io/${GITHUB_REPOSITORY}/mitre-technique-service:${TAG}\`"
+            echo "- Digest: \`${DIGEST}\`"
+            echo "- Value to deploy: \`${value}\`"
+            echo
+            echo "Paste the value into [Deploy to stage](https://github.com/cybersecurityhubcz/tf-crczp-kubernetes/actions/workflows/deploy-stage.yml)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   generate_docs:
     if: github.ref == 'refs/heads/master'
