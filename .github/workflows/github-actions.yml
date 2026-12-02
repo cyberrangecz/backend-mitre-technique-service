@@ -85,15 +85,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # master builds the release tag, every other branch the -dev tag
+      - name: Set image tag
+        id: tag
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/master ]; then tag="$VERSION"; else tag="${VERSION}-dev"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Build and push Docker image
+        id: push
         env:
-          TAG: ${{ github.ref == 'refs/heads/master' && format('{0}', env.VERSION ) || format('{0}-dev', env.VERSION) }}
+          TAG: ${{ steps.tag.outputs.tag }}
         uses: docker/build-push-action@v6
         with:
           context: .  # Path to the Dockerfile
           file: ./Dockerfile
           push: true
           tags: ghcr.io/${{ github.repository }}/mitre-technique-service:${{ env.TAG }}
+
+      # The value that deploys this build with "Deploy to stage" in tf-crczp-kubernetes.
+      # A plain vX.Y.Z deploys by its tag; any other tag is pushed again by later builds at
+      # the same version, so it is pinned to this build's digest.
+      - name: Write the run summary
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          if [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then value="$TAG"; else value="${TAG}@${DIGEST}"; fi
+          {
+            echo "### Image"
+            echo
+            echo "- Image: \`ghcr.io/${GITHUB_REPOSITORY}/mitre-technique-service:${TAG}\`"
+            echo "- Digest: \`${DIGEST}\`"
+            echo "- Value to deploy: \`${value}\`"
+            echo
+            echo "Paste the value into [Deploy to stage](https://github.com/cybersecurityhubcz/tf-crczp-kubernetes/actions/workflows/deploy-stage.yml)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   generate_docs:
     if: github.ref == 'refs/heads/master'
